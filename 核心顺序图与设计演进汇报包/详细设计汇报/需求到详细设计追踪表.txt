@@ -1,0 +1,31 @@
+需求 用例 类 顺序图追踪表
+
+需求与用例：FR-03 创建预约
+需求分析的目标 / 规则：学生：选座并提交；系统检查冲突，返回结果
+概要设计的组件 / 类：预约组件；Reservation关联User、Seat；场地规则及资格查询
+详细设计的操作与机制：ReservationService.create → RoomService.getSeat/getRules、ViolationService.canReserve → Mapper当前读与插入
+顺序图 / 验证：01；同人不同座/同座不同人并发；AC-02
+
+需求与用例：FR-04 取消预约
+需求分析的目标 / 规则：本人在允许期限内取消；否则说明原因
+概要设计的组件 / 类：预约组件；保留Reservation历史并改变状态
+详细设计的操作与机制：ReservationService.cancel；重读归属、状态及时间，条件更新为已取消
+顺序图 / 验证：05；13:29:59允许/13:30:00拒绝（14:00开始）；需求取消用例
+
+需求与用例：FR-06 现场签到
+需求分析的目标 / 规则：本人在有效窗口提交现场码；系统反馈签到结果
+概要设计的组件 / 类：履约组件；Reservation—CheckIn为1对0..1
+详细设计的操作与机制：CheckInService.checkIn → IReservationState.getById/updateStatus → CheckInMapper写入
+顺序图 / 验证：02；边界、错误码、重复提交、插入失败回滚；AC-03
+
+需求与用例：FR-06/FR-09 超时处理
+需求分析的目标 / 规则：开始后15分钟仍未签到，释放并生成候选；是系统自动行为
+概要设计的组件 / 类：履约组件协作违约组件；Reservation—Violation为1对0..1
+详细设计的操作与机制：ExpireDueJob → expireDue → findExpired/updateStatus → IViolationCandidate.createCandidate
+顺序图 / 验证：03；重复扫描、签到竞争、故障补扫；AC-03
+
+需求与用例：FR-09 管理员复核
+需求分析的目标 / 规则：管理员核查事实和申诉，维持、撤销或退回
+概要设计的组件 / 类：违约与审计组件；Violation关联多个ViolationEvent
+详细设计的操作与机制：ViolationService.review → 持久化认定/事件 → AuditService.record；后续canReserve重算
+顺序图 / 验证：04；撤销后重新计算，原记录保留；AC-05

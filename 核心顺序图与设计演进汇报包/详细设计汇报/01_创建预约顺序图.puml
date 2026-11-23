@@ -1,0 +1,45 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam sequenceMessageAlign center
+hide footbox
+autonumber
+title 01  创建预约：查询结果必须在提交时重新校验
+participant "学生页面\n:StudentPage" as P0
+participant "预约控制器\n:ReservationController" as P1
+participant "预约服务\n:ReservationService" as P2
+participant "场地服务\n:RoomService" as P3
+participant "资格服务\n:ViolationService" as P4
+participant "持久化组件\n:Mapper" as P5
+participant "业务数据库\n:MySQL" as P6
+P0 -> P1: POST /reservations\nseatId, startAt, endAt
+P1 -> P2: create(request)\nuserId取自认证上下文
+note over P0,P6
+前置：请求已认证、参数格式合法。浏览器不提交可信的用户编号、信用标记或预约结果。
+end note
+P2 -> P6: BEGIN（事务管理）
+P2 -> P5: 按顺序锁用户行、座位行
+P5 -> P6: SELECT ... FOR UPDATE
+P6 --> P5: 锁定成功
+P2 -> P3: getSeat(seatId)\ngetRules(seatId)
+P3 --> P2: 座位状态、开放规则
+P2 -> P4: canReserve(userId)
+P4 --> P2: 资格判定结果
+P2 -> P5: 当前读：查用户及座位\n重叠的有效预约
+P5 -> P6: 按用户 / 座位与区间查询
+P5 --> P2: 冲突记录集合
+alt 资格、开放状态、时段及冲突校验全部通过
+P2 -> P5: 插入待签到预约
+P5 -> P6: INSERT reservation
+P2 -> P6: COMMIT
+P2 --> P1: Reservation → 响应DTO
+P1 --> P0: 201：编号、状态、签到窗口
+else 任一业务校验失败
+P2 -> P6: ROLLBACK
+P2 --> P1: 业务校验失败
+P1 --> P0: 业务错误码\n如USER_CONFLICT / SEAT_CONFLICT
+end
+note over P0,P6
+写入异常、锁超时或死锁同样整笔回滚；不把事务执行成功前的结果反馈为预约成功。
+区间[start,end)；重叠条件：已有start < 请求end 且已有end > 请求start。所有影响资格或可用性的写操作须遵守锁协议。
+end note
+@enduml

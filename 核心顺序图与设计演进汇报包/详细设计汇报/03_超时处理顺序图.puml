@@ -1,0 +1,38 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam sequenceMessageAlign center
+hide footbox
+autonumber
+title 03  超时扫描：重复运行也只能生成一条候选
+participant "每分钟调度\n:ExpireDueJob" as P0
+participant "履约服务\n:CheckInService" as P1
+participant "预约状态接口\n:IReservationState" as P2
+participant "候选接口\n:IViolationCandidate" as P3
+participant "持久化组件\n:Mapper" as P4
+participant "业务数据库\n:MySQL" as P5
+P0 -> P1: expireDue()
+P1 -> P2: findExpired(scanTime)
+P2 --> P1: 截止已到且仍待签到的列表
+loop 遍历扫描结果；不只查询上一分钟的记录
+P1 -> P5: BEGIN（本笔）
+P1 -> P4: 锁用户、座位；重读预约
+P4 -> P5: SELECT ... FOR UPDATE
+P4 --> P1: 锁内最新状态及截止时间
+alt 仍待签到且截止已到
+P1 -> P2: updateStatus(change)\n待签到 → 未签到违约
+P2 --> P1: true（否则回滚并跳过本笔）
+P1 -> P3: createCandidate(reservationId)
+P3 -> P4: 保存唯一违约候选
+P4 -> P5: INSERT violation\nreservation_id UNIQUE
+P3 --> P1: Violation候选
+P1 -> P5: COMMIT（成功后计数+1）
+else 已签到等状态变化 / 截止尚未到
+P1 -> P5: 结束本笔事务，跳过
+end
+note over P0,P5
+任一本笔写入失败：状态和候选一起回滚，记录定位信息，交下轮重试；失败不计入成功数。
+嵌套的状态接口、候选接口加入同一事务；循环中的其他预约继续独立处理。
+end note
+end
+P1 --> P0: 实际提交成功的处理笔数
+@enduml

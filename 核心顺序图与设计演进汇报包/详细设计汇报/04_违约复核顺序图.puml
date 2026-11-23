@@ -1,0 +1,39 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam sequenceMessageAlign center
+hide footbox
+autonumber
+title 04  违约复核：保留事实与处理历史，重算预约资格
+participant "管理员页面\n:AdminPage" as P0
+participant "复核控制器\n:ViolationController" as P1
+participant "违约服务\n:ViolationService" as P2
+participant "审计服务\n:AuditService" as P3
+participant "持久化组件\n:Mapper" as P4
+participant "业务数据库\n:MySQL" as P5
+P0 -> P1: POST /admin/violations/{id}/review\ndecision, reason
+P1 -> P2: review(id, decision, reason)
+note over P0,P5
+前置：已认证管理员、原因非空；操作者ID与时间从服务端取得，不相信浏览器传值。
+end note
+P2 -> P5: BEGIN
+P2 -> P4: 定位归属用户；锁用户\n重读违约及处理阶段
+P4 -> P5: 锁定 / 最新读取
+alt 当前阶段允许该复核决定
+P2 -> P4: 保存认定状态并追加\nViolationEvent
+P4 -> P5: UPDATE violation\nINSERT violation_event
+P2 -> P3: record(entry)
+P3 -> P4: 保存操作人、原因、时间和结果
+P4 -> P5: INSERT audit_log
+P2 -> P5: COMMIT
+P2 --> P1: Violation → 响应DTO
+P1 --> P0: 200：最新复核结果
+else 阶段冲突 / 非法决定 / 持久化或审计失败
+P2 -> P5: ROLLBACK
+P2 --> P1: 业务错误或持久化异常
+P1 --> P0: 失败响应，不留半笔结果
+end
+note over P0,P5
+KEEP：候选上表示确认、申诉上表示维持；REVOKE：撤销；RETURN_FOR_INFO：退回补充。
+撤销不删除原始事实、不恢复原预约；下一次create持有同一用户锁时调用canReserve，按剩余有效违约重新计算。
+end note
+@enduml

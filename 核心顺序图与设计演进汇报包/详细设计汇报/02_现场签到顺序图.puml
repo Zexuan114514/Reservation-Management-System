@@ -1,0 +1,43 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam sequenceMessageAlign center
+hide footbox
+autonumber
+title 02  现场签到：状态与签到记录必须同时提交
+participant "学生页面\n:StudentPage" as P0
+participant "签到控制器\n:CheckInController" as P1
+participant "履约服务\n:CheckInService" as P2
+participant "预约状态接口\n:IReservationState" as P3
+participant "持久化组件\n:Mapper" as P4
+participant "业务数据库\n:MySQL" as P5
+P0 -> P1: POST /reservations/{id}/check-in\ncode为六位数字字符串
+P1 -> P2: checkIn(id, code)
+P2 -> P3: getById(id)
+P3 --> P2: 预约快照；先核对本人归属
+P2 -> P5: BEGIN
+P2 -> P4: 锁用户、座位；重读预约
+P4 -> P5: 锁定并读取最新状态
+P2 -> P4: 读取房间当前有效码的校验值
+P4 --> P2: 码校验值与有效期
+note over P0,P5
+锁内取服务器时间t，同时校验本人、待签到状态、[start,start+15分钟)和房间码有效期。
+错误码、错误房间、过期码均不得放行；完整码不返回学生查询接口、不进入日志。
+end note
+alt 全部核验通过
+P2 -> P3: updateStatus(change)\n待签到 → 使用中
+P3 --> P2: true
+P2 -> P4: 写入唯一CheckIn记录
+P4 -> P5: INSERT check_in\nreservation_id UNIQUE
+P2 -> P5: COMMIT
+P2 --> P1: CheckIn → 响应DTO
+P1 --> P0: 200：签到时间、使用中
+else 核验失败 / updateStatus=false / 任一写入失败
+P2 -> P5: ROLLBACK
+P2 --> P1: 业务错误 / 持久化异常
+P1 --> P0: WINDOW_CLOSED / INVALID_CODE\n或状态冲突等
+end
+note over P0,P5
+updateStatus由ReservationService提供，参与当前事务，不能内部独立提交。
+签到记录插入失败时，已执行的状态更新也必须回滚。14:14:59可签到，14:15:00拒绝（14:00开始的预约）。
+end note
+@enduml

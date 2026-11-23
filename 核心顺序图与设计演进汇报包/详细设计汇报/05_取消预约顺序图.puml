@@ -1,0 +1,39 @@
+@startuml
+skinparam defaultFontName Microsoft YaHei
+skinparam sequenceMessageAlign center
+hide footbox
+autonumber
+title 05  取消预约：期限、归属与重复请求都要校验
+participant "学生页面\n:StudentPage" as P0
+participant "预约控制器\n:ReservationController" as P1
+participant "预约服务\n:ReservationService" as P2
+participant "持久化组件\n:Mapper" as P3
+participant "业务数据库\n:MySQL" as P4
+P0 -> P1: POST /reservations/{id}/cancel
+P1 -> P2: cancel(id)
+note over P0,P4
+先定位预约并核对本人归属；无业务请求体。不能取消他人的预约。
+end note
+P2 -> P4: BEGIN
+P2 -> P3: 锁用户、座位并重读预约
+P3 -> P4: 锁定 / 当前读取
+alt 锁内状态已取消
+P2 -> P4: 结束事务，不追加变更
+P2 --> P1: 当前已取消状态
+P1 --> P0: 200：已取消
+else 待签到且 startAt - now > 30分钟
+P2 -> P3: 条件更新：待签到 → 已取消
+P3 -> P4: UPDATE ... WHERE status=待签到
+P2 -> P4: COMMIT（更新成功后）
+P2 --> P1: 最新状态
+P1 --> P0: 200：已取消
+else 期限不符 / 状态冲突 / 更新或提交失败
+P2 -> P4: ROLLBACK
+P2 --> P1: 业务错误 / 持久化异常
+P1 --> P0: CANCEL_TOO_LATE\n或状态冲突等
+end
+note over P0,P4
+14:00开始：13:29:59符合取消期限，13:30:00已不符合。
+取消记录保留在个人历史中，但从有效预约冲突计算中排除；无需把seat.status切换成一个全局“空闲”标志。
+end note
+@enduml
