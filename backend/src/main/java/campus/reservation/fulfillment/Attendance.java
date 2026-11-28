@@ -1,7 +1,7 @@
 package campus.reservation.fulfillment;
 
 import campus.reservation.contract.*;
-import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
+
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import java.util.Map;
@@ -14,9 +14,9 @@ public class Attendance {
     private final BookingAccess access;
     private final IReservationState states;
     private final AuditPort audit;
-    private final BCryptPasswordEncoder hash=new BCryptPasswordEncoder();
-    Attendance(BookingAccess access,IReservationState states,AuditPort audit) {
-        this.access=access; this.states=states; this.audit=audit;
+    private final RoomCodes codes;
+    Attendance(BookingAccess access,IReservationState states,AuditPort audit,RoomCodes codes) {
+        this.access=access; this.states=states; this.audit=audit; this.codes=codes;
     }
     static void codeFormat(String code) {
         if (code==null || !code.matches("[0-9]{6}")) throw invalid("请输入六位数字签到码");
@@ -29,7 +29,7 @@ public class Attendance {
         var now=access.now();
         if (!access.db.queryForList("select id from checkin_code where room_id=? and valid_until>? and valid_from<? for update",Long.class,room,now,now.plusMinutes(5)).isEmpty())
             throw conflict("CODE_ACTIVE","房间已有有效签到码");
-        access.db.update("insert into checkin_code(room_id,code_hash,valid_from,valid_until) values(?,?,?,?)",room,hash.encode(code),now,now.plusMinutes(5));
+        access.db.update("insert into checkin_code(room_id,code_hash,valid_from,valid_until) values(?,?,?,?)",room,codes.digest(room,code),now,now.plusMinutes(5));
         audit.record(admin,"SET_CODE","ROOM",room,"设置五分钟签到码");
     }
     @Transactional
@@ -42,9 +42,14 @@ public class Attendance {
         if (manual) {
             if(reason==null || reason.isBlank() || reason.length()>1000) throw invalid("请填写现场核验原因（最多 1000 字）");
         } else {
+            codes.check(actor.userId());
             codeFormat(code);
             var hashes=access.db.queryForList("select code_hash from checkin_code where room_id=? and valid_from<=? and valid_until>? for share",String.class,b.room(),now,now);
-            if (hashes.size()!=1 || !hash.matches(code,hashes.get(0))) throw invalid("签到码错误或已过期");
+            if (hashes.size()!=1 || !codes.matches(b.room(),code,hashes.get(0))) {
+                codes.failed(actor.userId());
+                throw invalid("签到码错误或已过期");
+            }
+            codes.clear(actor.userId());
         }
         states.updateStatus(id,PENDING,IN_USE);
         access.db.update("insert into check_in(reservation_id,checked_in_at,method,operator_id) values(?,?,?,?)",id,now,manual?"MANUAL":"CODE",actor.userId());
