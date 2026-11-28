@@ -65,7 +65,6 @@ public class Attendance {
         var now=access.now();
         if(access.db.update("update check_in set checked_out_at=? where reservation_id=? and checked_out_at is null",now,id)!=1)
             throw conflict("STATE_CONFLICT","缺少有效签到记录");
-        access.db.update("update reservation set released_at=? where id=?",now,id);
         return b.view("COMPLETED");
     }
     @Transactional
@@ -73,7 +72,6 @@ public class Attendance {
         var b=access.lock(id);
         if (!"PENDING".equals(b.status()) || access.now().isBefore(b.cutoff())) return;
         states.updateStatus(id,PENDING,NO_SHOW);
-        access.db.update("update reservation set released_at=? where id=?",b.cutoff(),id);
         access.db.update("insert into violation(reservation_id,occurred_at) values(?,?)",id,b.cutoff());
     }
 }
