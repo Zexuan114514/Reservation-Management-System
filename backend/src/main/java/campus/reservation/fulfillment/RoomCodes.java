@@ -19,7 +19,7 @@ class RoomCodes {
     private final ConcurrentHashMap<Long,Attempts> failures=new ConcurrentHashMap<>();
     private final byte[] key;
     private final Clock clock;
-    RoomCodes(@Value("${JWT_SECRET}") String secret, Clock clock) {
+    RoomCodes(@Value("${RMS_JWT_SECRET}") String secret, Clock clock) {
         this.clock=clock;
         key=mac(secret.getBytes(StandardCharsets.UTF_8),"reservation/room-check-in/v1");
     }
